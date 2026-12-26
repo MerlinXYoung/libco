@@ -45,4 +45,34 @@ $ cmake ..
 $ make
 ```
 
+### Notes
 
+- Shared-stack mode copies the live stack region from `stack_sp` to
+  `stack_bp`; it is incompatible with AddressSanitizer (fake-stack/redzones
+  break the layout assumption). ASAN builds should use private stacks only;
+  `test_share_uaf` self-skips under ASAN.
+- `co_alloc_sharestack()` has a matching `co_free_sharestack()`; call it only
+  after every coroutine created on that share stack has been released.
+  Freeing a share stack while coroutines still reference it causes
+  heap-use-after-free.
+- `co_setspecific()` in a coroutine returns 0 on success and -1 on failure
+  (key >= 1024 or allocation failure); `co_getspecific()` returns NULL for
+  unset keys or keys >= 1024. The main coroutine delegates to the pthread API
+  and returns its error code (e.g. EINVAL for key >= 1024).
+- Regression tests live in `tests/` and run via `ctest` after a cmake build
+  (xmake builds the libraries and examples only, no test target).
+
+ASAN + LeakSanitizer run (share-stack leak coverage only shows up here):
+
+```bash
+$ cmake -S . -B build-asan \
+    -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address"
+$ cmake --build build-asan -j4
+$ ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 ./build-asan/test_basic
+```
+
+Note: LeakSanitizer catches a missing `co_free_sharestack()` call, but does
+not report a missing `free(co->aSpec)` (the pointer is only reachable from
+freed memory), so keep that free in `co_free()`.

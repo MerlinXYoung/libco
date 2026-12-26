@@ -247,6 +247,19 @@ co_sharestack_t *co_alloc_sharestack(int count, int stack_size) {
   return share_stack;
 }
 
+// call only after every coroutine created on this share stack is released
+void co_free_sharestack(co_sharestack_t *share_stack) {
+  if (!share_stack) {
+    return;
+  }
+  for (int i = 0; i < share_stack->count; i++) {
+    free(share_stack->stack_array[i]->stack_buffer);
+    free(share_stack->stack_array[i]);
+  }
+  free(share_stack->stack_array);
+  free(share_stack);
+}
+
 static co_stackmem_t *co_get_stackmem(co_sharestack_t *share_stack) {
   if (!share_stack) {
     return NULL;
@@ -474,6 +487,7 @@ void co_free(co_t *co) {
       co->stack_mem->occupy_co = NULL;
   }
 
+  free(co->aSpec);
   free(co);
 }
 void co_release(co_t *co) { co_free(co); }
@@ -578,8 +592,10 @@ void co_swap(co_t *curr, co_t *pending_co) {
   co_t *update_occupy_co = curr_env->occupy_co;
   co_t *update_pending_co = curr_env->pending_co;
 
-  if (update_occupy_co && update_pending_co &&
-      update_occupy_co != update_pending_co) {
+  // Do not require update_occupy_co here: co_free() clears
+  // stack_mem->occupy_co when the occupant is released, and the pending
+  // coroutine's saved frame must still be restored afterwards.
+  if (update_pending_co && update_pending_co != update_occupy_co) {
     // resume stack buffer
     if (update_pending_co->save_buffer && update_pending_co->save_size > 0) {
       memcpy(update_pending_co->stack_sp, update_pending_co->save_buffer,
@@ -934,10 +950,14 @@ struct stHookPThreadSpec_t {
   co_t *co;
   void *value;
 };
+#define CO_SPECIFIC_SIZE 1024
 void *co_getspecific(pthread_key_t key) {
   co_t *co = get_current_co();
   if (!co || co->cIsMain) {
     return pthread_getspecific(key);
+  }
+  if (!co->aSpec || key >= CO_SPECIFIC_SIZE) {
+    return NULL;
   }
   return co->aSpec[key].value;
 }
@@ -945,6 +965,15 @@ int co_setspecific(pthread_key_t key, const void *value) {
   co_t *co = get_current_co();
   if (!co || co->cIsMain) {
     return pthread_setspecific(key, value);
+  }
+  if (key >= CO_SPECIFIC_SIZE) {
+    return -1;
+  }
+  if (!co->aSpec) {
+    co->aSpec = (co_spec_t *)calloc(CO_SPECIFIC_SIZE, sizeof(co_spec_t));
+    if (!co->aSpec) {
+      return -1;
+    }
   }
   co->aSpec[key].value = (void *)value;
   return 0;

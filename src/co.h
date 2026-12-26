@@ -105,6 +105,10 @@ void co_eventloop(co_epoll_t *ctx, co_eventloop_fn pfn CO_CPP(= NULL),
 
 // 3.specific
 
+// In a coroutine, co_setspecific() returns 0 on success and -1 on failure
+// (key >= 1024 or allocation failure); co_getspecific() returns NULL when the
+// key is unset or >= 1024. In the main coroutine both delegate to the pthread
+// API and co_setspecific() returns pthread_setspecific()'s error code.
 int co_setspecific(pthread_key_t key, const void *value);
 void *co_getspecific(pthread_key_t key);
 
@@ -137,6 +141,8 @@ int co_cond_timedwait(co_cond_t *, int timeout_ms);
 
 // 7.share stack
 co_sharestack_t *co_alloc_sharestack(int iCount, int iStackSize);
+// free a share stack; only safe after all coroutines on it are released
+void co_free_sharestack(co_sharestack_t *share_stack);
 
 // 8.init envlist for hook get/set env
 void co_set_env_list(const char *name[], size_t cnt);

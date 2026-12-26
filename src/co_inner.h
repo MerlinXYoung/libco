@@ -66,7 +66,8 @@ struct co_s {
   unsigned int save_size;
   char *save_buffer;
 
-  co_spec_t aSpec[1024];
+  // lazily allocated on first co_setspecific() (8KB saved per coroutine)
+  co_spec_t *aSpec;
 };
 
 // 1.env
